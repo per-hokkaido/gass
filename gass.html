@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>化学平衡シミュレーション 3D (教科書グラフ完全再現版)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+    background: linear-gradient(135deg, #d9e7f2 0%, #b8d1e5 100%);
+    color: #222;
+    font-size: 13px;
+    padding: 6px;
+  }
+
+  .header {
+    background: linear-gradient(180deg, #4a90c2 0%, #2a6a9c 100%);
+    color: white;
+    padding: 4px 12px;
+    border-radius: 6px 6px 0 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    border: 1px solid #1a4a70;
+    height: 28px;
+  }
+  .header .title { font-weight: bold; }
+
+  .main {
+    display: grid;
+    grid-template-columns: 1fr 310px;
+    height: calc(100vh - 42px);
+    background: #f5f0d8;
+    border: 1px solid #1a4a70;
+    border-top: none;
+    border-radius: 0 0 6px 6px;
+  }
+
+  .left {
+    display: grid;
+    grid-template-rows: 1fr 190px;
+    padding: 8px;
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  /* 3Dビューポート */
+  .viewport {
+    background: #fffbe8;
+    border: 3px solid #4a90c2;
+    border-radius: 4px;
+    position: relative;
+    overflow: hidden;
+    min-height: 0;
+  }
+  #canvas3d { display: block; width: 100%; height: 100%; }
+
+  .overlay-top {
+    position: absolute;
+    top: 8px; left: 8px;
+    background: rgba(255,255,255,0.9);
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: #1a4a70;
+    border: 1px solid #aaa;
+    font-weight: bold;
+  }
+
+  .overlay-temp {
+    position: absolute;
+    top: 8px; right: 8px;
+    background: rgba(255,255,255,0.92);
+    padding: 3px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-family: monospace;
+    border: 1px solid #aaa;
+  }
+
+  /* 動的ゲージ（改良版カウンター） */
+  .rxn-dynamic-panel {
+    position: absolute;
+    bottom: 8px; left: 8px;
+    background: rgba(255,255,255,0.95);
+    border: 2px solid #aaa;
+    border-radius: 6px;
+    padding: 6px 10px;
+    width: 220px;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+  }
+  .rxn-dynamic-panel.eq-glow {
+    border-color: #5ba85b;
+    box-shadow: 0 0 15px rgba(91,168,91,0.6);
+  }
+  .dynamic-title {
+    font-size: 10px; font-weight: bold; text-align: center; margin-bottom: 4px; color: #555;
+  }
+  .vs-bar-container {
+    height: 12px; background: #eee; border-radius: 6px; overflow: hidden; display: flex; position: relative;
+  }
+  .vs-bar-fwd { background: #d32f2f; transition: width 0.1s; } /* 赤に変更 */
+  .vs-bar-rev { background: #1976d2; transition: width 0.1s; } /* 青に変更 */
+  .vs-center-line {
+    position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #333; z-index: 2;
+  }
+  .rxn-stats {
+    display: flex; justify-content: space-between; font-size: 10px; margin-top: 4px; font-family: monospace; font-weight: bold;
+  }
+  .fwd-text { color: #c62828; }
+  .rev-text { color: #1565c0; }
+
+  .eq-badge {
+    position: absolute;
+    top: 8px; left: 50%;
+    transform: translateX(-50%);
+    padding: 4px 14px;
+    border-radius: 18px;
+    font-size: 12px;
+    font-weight: bold;
+    border: 2px solid;
+    transition: all 0.4s;
+    z-index: 5;
+  }
+  .eq-badge.transient {
+    background: #fff4e0; color: #9a6b00; border-color: #d9a760;
+  }
+  .eq-badge.equilibrium {
+    background: #d8f5d2; color: #1e6b1e; border-color: #5ba85b;
+    box-shadow: 0 0 12px rgba(91,168,91,0.6);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 12px rgba(91,168,91,0.6); }
+    50%      { box-shadow: 0 0 20px rgba(91,168,91,0.9); }
+  }
+
+  .bottom { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; min-height: 0; overflow: hidden; }
+  .panel { background: #fff; border: 2px solid #4a90c2; border-radius: 4px; padding: 4px 6px 6px 6px; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .panel h4 { font-size: 11px; color: #1a4a70; padding-bottom: 2px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; }
+  .canvas-wrap { flex: 1 1 auto; min-height: 0; position: relative; }
+  .panel canvas { display: block; width: 100%; height: 100%; }
+
+  .right { padding: 8px 8px 8px 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+  .right::-webkit-scrollbar { width: 8px; }
+  .right::-webkit-scrollbar-thumb { background: #8aafce; border-radius: 4px; }
+
+  .group { border: 2px solid #8aafce; border-radius: 4px; background: #fff; }
+  .group-title { background: linear-gradient(180deg, #e1ecf5 0%, #cfe0ee 100%); padding: 3px 8px; font-size: 11px; font-weight: bold; color: #1a4a70; border-bottom: 1px solid #8aafce; }
+  .group-body { padding: 6px 8px; }
+
+  .reaction-radio { display: flex; align-items: center; padding: 4px 3px; cursor: pointer; font-size: 11px; border-radius: 3px; border: 1px solid transparent; }
+  .reaction-radio:hover { background: #f0f6ff; }
+  .reaction-radio input[type="radio"] { margin-right: 6px; }
+  .reaction-radio.checked { background: #e8f2fc; border-color: #4a90c2; }
+
+  .mol-icon { width: 16px; height: 16px; border-radius: 50%; border: 1px solid #333; display: inline-block; vertical-align: middle; box-shadow: inset -2px -2px 3px rgba(0,0,0,0.3), inset 2px 2px 3px rgba(255,255,255,0.6); }
+  .mol-double { display: inline-flex; align-items: center; }
+  .mol-double .mol-icon:nth-child(n+2) { margin-left: -5px; }
+
+  .amount-row { display: flex; align-items: center; justify-content: space-between; padding: 2px 0; font-size: 11px; }
+  .amount-row .lbl { display: flex; align-items: center; gap: 5px; flex: 1; }
+  .counter { display: flex; align-items: center; border: 1px solid #888; border-radius: 3px; overflow: hidden; background: white; }
+  .counter button { width: 22px; height: 22px; border: none; background: #e8eef5; cursor: pointer; font-size: 13px; font-weight: bold; color: #1a4a70; }
+  .counter button:hover { background: #c5d8e8; }
+  .counter input { width: 36px; border: none; border-left: 1px solid #ccc; border-right: 1px solid #ccc; text-align: center; font-size: 11px; padding: 2px 0; outline: none; }
+
+  .temp-slider-wrap { padding: 6px 2px; position: relative; }
+  .temp-track { position: absolute; top: 11px; left: 2px; right: 2px; height: 8px; background: linear-gradient(90deg, #64b5f6 0%, #e8e8e8 50%, #ef5350 100%); border-radius: 4px; border: 1px solid #888; pointer-events: none; }
+  input[type="range"].temp-input { width: 100%; margin: 0; position: relative; z-index: 2; background: transparent; }
+  .temp-labels { display: flex; justify-content: space-between; font-size: 10px; color: #666; margin-top: 2px; }
+
+  .btn { background: linear-gradient(180deg, #f5f5f5 0%, #d8d8d8 100%); border: 1px solid #888; border-radius: 3px; padding: 5px 8px; cursor: pointer; font-size: 11px; color: #222; font-family: inherit; }
+  .btn:hover { background: linear-gradient(180deg, #fff 0%, #e8e8e8 100%); }
+  .btn:active { background: #c8c8c8; }
+  .btn-primary { background: linear-gradient(180deg, #5aa0d0 0%, #3a80b0 100%); color: white; border-color: #2a6a9c; font-weight: bold; }
+  .btn-primary:hover { background: linear-gradient(180deg, #6ab0e0 0%, #4a90c0 100%); }
+  .btn-special { background: linear-gradient(180deg, #ffe0b2 0%, #ffb74d 100%); border-color: #f57c00; color: #e65100; font-weight: bold; }
+  .btn-special:hover { background: linear-gradient(180deg, #ffcc80 0%, #ffa726 100%); }
+  .btn-wide { width: 100%; padding: 5px; }
+  .action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .checkbox-row { display: flex; align-items: center; gap: 5px; padding: 3px 0; font-size: 11px; cursor: pointer; }
+  .status-row { display: flex; justify-content: space-between; font-family: monospace; font-size: 11px; padding: 1px 4px; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+</head>
+<body>
+
+<div class="header">
+  <span class="title">🧪 Physics Note : 化学平衡シミュレーション 3D (教科書グラフ再現版)</span>
+</div>
+
+<div class="main">
+  <div class="left">
+    <div class="viewport">
+      <canvas id="canvas3d"></canvas>
+      <div class="overlay-top" id="reactionLabel">A + BC ⇌ AB + C</div>
+      <div class="overlay-temp">
+        🌡️ <span id="tempReadout">400</span> K ｜ <span id="timeReadout">0.0</span>s
+      </div>
+      <div class="eq-badge transient" id="eqBadge">⏳ 変化中...</div>
+      
+      <div class="rxn-dynamic-panel" id="rxnPanel">
+        <div class="dynamic-title">⚖️ 反応の勢い（V正 vs V逆）</div>
+        <div class="vs-bar-container">
+          <div class="vs-bar-fwd" id="barFwd" style="width: 50%;"></div>
+          <div class="vs-bar-rev" id="barRev" style="width: 50%;"></div>
+          <div class="vs-center-line"></div>
+        </div>
+        <div class="rxn-stats">
+          <span class="fwd-text">正反応: <span id="fwdCount">0</span></span>
+          <span class="rev-text">逆反応: <span id="revCount">0</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bottom">
+      <div class="panel">
+        <h4>📈 濃度 <span class="hint">一定になる？</span></h4>
+        <div class="canvas-wrap"><canvas id="concCanvas"></canvas></div>
+      </div>
+      <div class="panel">
+        <h4>⚖️ 反応速度 <span class="hint">V正 = V逆 ?</span></h4>
+        <div class="canvas-wrap"><canvas id="rateCanvas"></canvas></div>
+      </div>
+      <div class="panel">
+        <h4>⚡ エネルギー図</h4>
+        <div class="canvas-wrap"><canvas id="energyCanvas"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="group">
+      <div class="group-title">反応の選択</div>
+      <div class="group-body" id="reactionSelect" style="max-height: 120px; overflow-y: auto;"></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">初期条件（粒子数）</div>
+      <div class="group-body" id="amountPanel"></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">温度</div>
+      <div class="group-body">
+        <div class="temp-slider-wrap">
+          <div class="temp-track"></div>
+          <input type="range" id="tempSlider" class="temp-input" min="200" max="700" value="400" step="10">
+        </div>
+        <div class="temp-labels"><span>❄ 冷却</span><span>🔥 加熱</span></div>
+      </div>
+    </div>
+
+    <div class="group" style="border-color:#4a90c2;">
+      <div class="group-title">可視化とルシャトリエの検証</div>
+      <div class="group-body">
+        
+        <div style="font-size:10px; color:#666; margin-bottom:4px;">▼ 濃度を変える（物質の追加）</div>
+        <div class="action-grid" id="quickAddPanel"></div>
+
+        <label class="checkbox-row" style="margin-top:8px; background:#e8f4fd; padding:4px; border-radius:3px;">
+          <input type="checkbox" id="smoothGraphCheck" checked onchange="drawConcGraph(); drawRateGraph();">
+          <strong>📊 マクロ視点 (グラフの平滑化)</strong>
+        </label>
+        
+        <label class="checkbox-row" style="margin-top:4px;">
+          <input type="checkbox" id="catalystCheck" onchange="toggleCatalyst()">
+          <strong>✨ 触媒を加える (Eaを下げる)</strong>
+        </label>
+
+        <label class="checkbox-row" style="margin-top:8px; border-top:1px dashed #ccc; padding-top:6px;">
+          <input type="checkbox" id="advancedToggle" onchange="document.getElementById('advancedPanel').style.display = this.checked ? 'block' : 'none';">
+          <strong style="color:#e65100;">⚙️ 授業用特別操作を表示 (圧力・体積)</strong>
+        </label>
+        
+        <div id="advancedPanel" style="display:none; margin-top:4px; padding-left:6px; border-left:2px solid #e65100;">
+            <div class="action-grid">
+              <button class="btn" onclick="changeVolume(0.7)">【操作1】<br>体積を縮小(加圧)</button>
+              <button class="btn btn-special" onclick="addParticles('Ar', 15)">【操作2】<br>体積一定でAr追加</button>
+            </div>
+            <button class="btn btn-wide" style="margin-top:4px;" onclick="addArConstantPressure()">
+              【操作3】全圧一定でAr追加 (体積が膨張)
+            </button>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">現在の状態</div>
+      <div class="group-body" id="statusPanel"></div>
+    </div>
+
+    <div class="action-grid">
+      <button class="btn btn-primary btn-wide" id="startBtn" onclick="toggleRun()">▶ スタート</button>
+      <button class="btn btn-wide" onclick="resetAll()">Reset All</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+//   化学平衡シミュレーション 3D (教科書グラフ再現版)
+// ============================================================
+
+const ATOM_COLORS = {
+  A: { color: 0xf7d94c, emissive: 0x553f00, radius: 1.3 },
+  B: { color: 0xc74bd3, emissive: 0x3f0043, radius: 1.5 },
+  C: { color: 0x4caf50, emissive: 0x003300, radius: 1.1 },
+  H: { color: 0xffffff, emissive: 0x444444, radius: 1.0 },
+  I: { color: 0x800080, emissive: 0x330033, radius: 1.6 },
+  N_red: { color: 0xcc3300, emissive: 0x441100, radius: 1.4 },
+  Ar: { color: 0xaaaaaa, emissive: 0x222222, radius: 1.2 }
+};
+
+const REACTIONS = {
+  'R_HI': {
+    label: 'H₂ + I₂ ⇌ 2HI', description: '教科書連動（1.0 → 0.2 に収束）',
+    species: { 'H2':{atoms:['H','H'],bonds:[[0,1]]}, 'I2':{atoms:['I','I'],bonds:[[0,1]]}, 'HI':{atoms:['H','I'],bonds:[[0,1]]} },
+    forward: {reactants:['H2','I2'],products:['HI','HI']}, backward: {reactants:['HI','HI'],products:['H2','I2']},
+    // ★ K=64になるよう熱力学的に逆算されたEa
+    Ea_fwd: 23, Ea_rev: 34.4, 
+    allSpecies: ['H2','I2','HI'], defaultInit: { 'H2':20, 'I2':20, 'HI':0 }, // ★ 20個を1.0×10⁻²と見なす
+    is3body: false, tracerTarget: 'H2'
+  },
+  'R_NO2': {
+    label: '2NO₂ ⇌ N₂O₄', description: '指導案メイン（分子数減少・発熱）',
+    species: { 'NO2':{atoms:['N_red'],bonds:[]}, 'N2O4':{atoms:['N_red','N_red'],bonds:[[0,1]]} },
+    forward: {reactants:['NO2','NO2'],products:['N2O4']}, backward: {reactants:['N2O4'],products:['NO2','NO2']},
+    Ea_fwd: 40, Ea_rev: 70, allSpecies: ['NO2','N2O4'], defaultInit: { 'NO2':30, 'N2O4':0 }, is3body: false, tracerTarget: 'NO2'
+  },
+  'R1': {
+    label: 'A + BC ⇌ AB + C', description: '抽象モデル・基本（発熱）',
+    species: { 'A':{atoms:['A'],bonds:[]}, 'BC':{atoms:['B','C'],bonds:[[0,1]]}, 'AB':{atoms:['A','B'],bonds:[[0,1]]}, 'C':{atoms:['C'],bonds:[]} },
+    forward: {reactants:['A','BC'],products:['AB','C']}, backward: {reactants:['AB','C'],products:['A','BC']},
+    Ea_fwd: 40, Ea_rev: 60, allSpecies: ['A','BC','AB','C'], defaultInit: { 'A':15, 'BC':15, 'AB':0, 'C':0 }, is3body: false, tracerTarget: 'A'
+  },
+  'R2': {
+    label: 'A + BC ⇌ AB + C', description: '抽象モデル・基本（吸熱）',
+    species: { 'A':{atoms:['A'],bonds:[]}, 'BC':{atoms:['B','C'],bonds:[[0,1]]}, 'AB':{atoms:['A','B'],bonds:[[0,1]]}, 'C':{atoms:['C'],bonds:[]} },
+    forward: {reactants:['A','BC'],products:['AB','C']}, backward: {reactants:['AB','C'],products:['A','BC']},
+    Ea_fwd: 60, Ea_rev: 40, allSpecies: ['A','BC','AB','C'], defaultInit: { 'A':15, 'BC':15, 'AB':0, 'C':0 }, is3body: false, tracerTarget: 'A'
+  },
+  'R3': {
+    label: '2A + B ⇌ A₂B', description: '抽象モデル・分子数減少',
+    species: { 'A':{atoms:['A'],bonds:[]}, 'B':{atoms:['B'],bonds:[]}, 'A2B':{atoms:['A','B','A'],bonds:[[0,1],[1,2]]} },
+    forward: {reactants:['A','A','B'],products:['A2B']}, backward: {reactants:['A2B'],products:['A','A','B']},
+    Ea_fwd: 45, Ea_rev: 75, allSpecies: ['A','B','A2B'], defaultInit: { 'A':20, 'B':10, 'A2B':0 }, is3body: true, tracerTarget: 'A'
+  }
+};
+
+let currentReactionId = 'R_HI';
+function REACT() { return REACTIONS[currentReactionId]; }
+
+// ========== Three.js セットアップ ==========
+const canvas3d = document.getElementById('canvas3d');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xfffbe8);
+
+const renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+
+let camera;
+function setupCamera() {
+  const w = canvas3d.clientWidth, h = canvas3d.clientHeight;
+  camera = new THREE.PerspectiveCamera(45, w/h, 0.1, 1000);
+  camera.position.set(0, 0, 60);
+  camera.lookAt(0,0,0);
+  renderer.setSize(w, h, false);
+}
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const dl1 = new THREE.DirectionalLight(0xffffff, 0.85); dl1.position.set(10, 15, 20); scene.add(dl1);
+const dl2 = new THREE.DirectionalLight(0xfff0cc, 0.35); dl2.position.set(-10, -10, -5); scene.add(dl2);
+
+let boxSize = { x: 40, y: 25, z: 25 };
+let boxMesh = null;
+function buildBox() {
+  if (boxMesh) scene.remove(boxMesh);
+  const geo = new THREE.BoxGeometry(boxSize.x, boxSize.y, boxSize.z);
+  const edges = new THREE.EdgesGeometry(geo);
+  boxMesh = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x2a6a9c }));
+  scene.add(boxMesh);
+}
+buildBox();
+
+let camAngleX = 0.2, camAngleY = 0.0, camDist = 60;
+let isDragging = false, lastMx = 0, lastMy = 0;
+canvas3d.addEventListener('mousedown', e => { isDragging = true; lastMx = e.clientX; lastMy = e.clientY; });
+window.addEventListener('mouseup', () => isDragging = false);
+window.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  camAngleY += (e.clientX - lastMx) * 0.008; camAngleX += (e.clientY - lastMy) * 0.008;
+  camAngleX = Math.max(-1.2, Math.min(1.2, camAngleX));
+  lastMx = e.clientX; lastMy = e.clientY;
+});
+canvas3d.addEventListener('wheel', e => {
+  e.preventDefault(); camDist += e.deltaY * 0.05; camDist = Math.max(30, Math.min(120, camDist));
+}, { passive: false });
+function updateCamera() {
+  camera.position.set(Math.sin(camAngleY)*Math.cos(camAngleX)*camDist, Math.sin(camAngleX)*camDist, Math.cos(camAngleY)*Math.cos(camAngleX)*camDist);
+  camera.lookAt(0, 0, 0);
+}
+
+// ========== 波紋エフェクト ==========
+let ripples = [];
+function createRipple(x, y, z, isFwd) {
+  const geo = new THREE.RingGeometry(0.5, 1.2, 24);
+  const mat = new THREE.MeshBasicMaterial({ color: isFwd ? 0xd32f2f : 0x1976d2, transparent: true, opacity: 0.8, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geo, mat); mesh.position.set(x, y, z); mesh.lookAt(camera.position);
+  scene.add(mesh); ripples.push({ mesh, t: 0, maxT: 0.6 });
+}
+function updateRipples(dt) {
+  for(let i=ripples.length-1; i>=0; i--) {
+     let r = ripples[i]; r.t += dt;
+     if(r.t > r.maxT) { scene.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.material.dispose(); ripples.splice(i, 1); }
+     else { let k = r.t/r.maxT; r.mesh.scale.set(1+k*4, 1+k*4, 1); r.mesh.material.opacity = 0.8*(1-k); r.mesh.lookAt(camera.position); }
+  }
+}
+
+// ========== 分子・原子モデル ==========
+function createAtom(type, isTracer=false) {
+  const spec = ATOM_COLORS[type] || ATOM_COLORS['A'];
+  const mat = new THREE.MeshPhongMaterial({
+    color: isTracer ? 0xff1493 : spec.color, emissive: isTracer ? 0xff1493 : spec.emissive,
+    emissiveIntensity: isTracer ? 0.6 : 0.2, shininess: 90, specular: 0xffffff
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(spec.radius, 20, 14), mat);
+  m.userData.atomType = type; m.userData.isTracer = isTracer; return m;
+}
+function createBond() { return new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 2.6, 8), new THREE.MeshPhongMaterial({ color: 0x888888, shininess: 30 })).rotateZ(Math.PI/2); }
+function createSpecies(speciesName, tracerList=[]) {
+  if (speciesName === 'Ar') { const g = new THREE.Group(); g.add(createAtom('Ar', false)); g.userData.type = 'Ar'; return g; }
+  const def = REACT().species[speciesName]; if (!def) return new THREE.Group();
+  const group = new THREE.Group();
+  if (def.atoms.length === 1) { group.add(createAtom(def.atoms[0], tracerList[0])); }
+  else if (def.atoms.length === 2) {
+    const a1 = createAtom(def.atoms[0], tracerList[0]); const a2 = createAtom(def.atoms[1], tracerList[1]);
+    a1.position.set(-1.3, 0, 0); a2.position.set(1.3, 0, 0); group.add(a1, a2, createBond());
+  } else if (def.atoms.length === 3) {
+    const a1 = createAtom(def.atoms[0], tracerList[0]); const a2 = createAtom(def.atoms[1], tracerList[1]); const a3 = createAtom(def.atoms[2], tracerList[2]);
+    a1.position.set(-2.6, 0, 0); a2.position.set(0, 0, 0); a3.position.set(2.6, 0, 0);
+    const b1 = createBond(); b1.position.x = -1.3; const b2 = createBond(); b2.position.x = 1.3;
+    group.add(a1, a2, a3, b1, b2);
+  }
+  group.userData.type = speciesName; return group;
+}
+
+// ========== シミュ状態 ==========
+let particles = []; let reactionAnims = []; let running = false; let time = 0; let temperature = 400; let catalystOn = false; const R_gas = 8.314e-3;
+let fwdTotal = 0, revTotal = 0; const RATE_WINDOW = 40; let fwdBuffer = new Array(RATE_WINDOW).fill(0); let revBuffer = new Array(RATE_WINDOW).fill(0); let bufIdx = 0;
+
+function reactionProb(fwd) { let Ea = fwd ? REACT().Ea_fwd : REACT().Ea_rev; if (catalystOn) Ea *= 0.5; return Math.min(1, Math.exp(-Ea / (R_gas * temperature)) * 25); }
+function speedScale() { return Math.sqrt(temperature / 300) * 0.25; }
+function randV() { const s = speedScale(); return { vx:(Math.random()-0.5)*s*2, vy:(Math.random()-0.5)*s*2, vz:(Math.random()-0.5)*s*2 }; }
+function speciesRadius(type) {
+  if(type === 'Ar') return ATOM_COLORS['Ar'].radius; const def = REACT().species[type];
+  if (!def) return 1.3; if (def.atoms.length === 1) return ATOM_COLORS[def.atoms[0]].radius;
+  return def.atoms.length === 2 ? 2.5 : 3.8;
+}
+
+function spawnParticle(type, x=null, y=null, z=null, tracerList=[]) {
+  const mesh = createSpecies(type, tracerList);
+  mesh.position.set(x===null?(Math.random()-0.5)*(boxSize.x-6):x, y===null?(Math.random()-0.5)*(boxSize.y-6):y, z===null?(Math.random()-0.5)*(boxSize.z-6):z);
+  mesh.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, Math.random()*Math.PI);
+  scene.add(mesh); const v = randV(); const p = { mesh, type, vx:v.vx, vy:v.vy, vz:v.vz, rotSpeed:(Math.random()-0.5)*0.02 }; particles.push(p); return p;
+}
+function removeParticle(p) { scene.remove(p.mesh); p.mesh.traverse(obj => { if(obj.geometry) obj.geometry.dispose(); if(obj.material) obj.material.dispose(); }); }
+function clearAll() { particles.forEach(removeParticle); particles = []; reactionAnims.forEach(a => a.cleanup && a.cleanup()); reactionAnims = []; ripples.forEach(r => { scene.remove(r.mesh); }); ripples = []; }
+
+function startReactionAnimation(reactantParticles, productSpeciesList, isForward) {
+  let cx=0, cy=0, cz=0; reactantParticles.forEach(p => { cx += p.mesh.position.x; cy += p.mesh.position.y; cz += p.mesh.position.z; });
+  cx /= reactantParticles.length; cy /= reactantParticles.length; cz /= reactantParticles.length;
+  createRipple(cx, cy, cz, isForward);
+  const reactantAtoms = [];
+  reactantParticles.forEach(p => {
+    const atomObjs = []; p.mesh.traverse(obj => { if (obj.userData && obj.userData.atomType) atomObjs.push(obj); });
+    REACT().species[p.type].atoms.forEach((at, idx) => {
+      const atomMesh = atomObjs[idx]; const worldPos = new THREE.Vector3();
+      if (atomMesh) atomMesh.getWorldPosition(worldPos); else worldPos.copy(p.mesh.position);
+      reactantAtoms.push({ atomType: at, startPos: worldPos.clone(), isTracer: atomMesh && atomMesh.userData.isTracer });
+    });
+  });
+  reactantParticles.forEach(removeParticle);
+  const atomMeshes = reactantAtoms.map(a => { const m = createAtom(a.atomType, a.isTracer); m.position.copy(a.startPos); scene.add(m); return { mesh: m, atomType: a.atomType, startPos: a.startPos, isTracer: a.isTracer }; });
+  const available = atomMeshes.map(a => ({ type: a.atomType, mesh: a.mesh, isTracer: a.isTracer, used: false }));
+  const productPlans = productSpeciesList.map(sp => {
+    const atoms = []; REACT().species[sp].atoms.forEach(needed => { const found = available.find(x => !x.used && x.type === needed); if (found) { found.used = true; atoms.push(found); } });
+    return { species: sp, def: REACT().species[sp], atoms: atoms };
+  });
+  productPlans.forEach((plan, i) => {
+    const ang = (i / productPlans.length) * Math.PI * 2;
+    plan.finalCenter = new THREE.Vector3(cx + Math.cos(ang)*5, cy + Math.sin(ang)*2, cz + Math.sin(ang)*3);
+    plan.finalVelocity = { vx: Math.cos(ang)*speedScale()*1.5, vy: (Math.random()-0.5)*speedScale(), vz: Math.sin(ang)*speedScale()*1.5 };
+  });
+  reactionAnims.push({ t: 0, atomMeshes, center: new THREE.Vector3(cx, cy, cz), productPlans, cleanup() { atomMeshes.forEach(a => { if (a.mesh.parent) scene.remove(a.mesh); }); } });
+}
+
+function updateReactionAnimations(dt) {
+  const finished = [];
+  for (const anim of reactionAnims) {
+    anim.t += dt; const t = anim.t / 0.6;
+    if (t < 0.4) { anim.atomMeshes.forEach(a => a.mesh.position.lerpVectors(a.startPos, anim.center, (t/0.4)*0.7)); }
+    else if (t < 0.95) {
+      anim.productPlans.forEach(plan => {
+        plan.atoms.forEach((atomAssign, i) => {
+          let tp = new THREE.Vector3(); 
+          if (plan.def.atoms.length === 2) tp.set(i===0?-1.3:1.3, 0, 0);
+          else if (plan.def.atoms.length === 3) tp.set((i-1)*2.6, 0, 0);
+          atomAssign.mesh.position.lerpVectors(anim.center, plan.finalCenter.clone().add(tp), (t-0.4)/0.55);
+        });
+      });
+    } else { finished.push(anim); }
+  }
+  for (const anim of finished) {
+    anim.productPlans.forEach(plan => {
+      const mesh = createSpecies(plan.species, plan.atoms.map(a => a.isTracer));
+      mesh.position.copy(plan.finalCenter); mesh.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, Math.random()*Math.PI);
+      scene.add(mesh); particles.push({ mesh, type: plan.species, vx: plan.finalVelocity.vx, vy: plan.finalVelocity.vy, vz: plan.finalVelocity.vz, rotSpeed: (Math.random()-0.5)*0.02 });
+    });
+    anim.cleanup(); reactionAnims.splice(reactionAnims.indexOf(anim), 1);
+  }
+}
+
+function step(dt) {
+  updateReactionAnimations(dt); updateRipples(dt);
+  if (!running) return; time += dt;
+
+  const targetSp = speedScale(); const hx = boxSize.x/2, hy = boxSize.y/2, hz = boxSize.z/2;
+  for (const p of particles) {
+    const cur = Math.hypot(p.vx, p.vy, p.vz);
+    if (cur < 0.01) { const v = randV(); p.vx=v.vx; p.vy=v.vy; p.vz=v.vz; }
+    else { const blend = 0.015; const ratio = targetSp/cur; p.vx*=(1+blend*(ratio-1)); p.vy*=(1+blend*(ratio-1)); p.vz*=(1+blend*(ratio-1)); }
+    p.mesh.position.x += p.vx; p.mesh.position.y += p.vy; p.mesh.position.z += p.vz;
+    p.mesh.rotation.x += p.rotSpeed; p.mesh.rotation.y += p.rotSpeed*0.8;
+    const r = speciesRadius(p.type);
+    if (p.mesh.position.x < -hx+r) { p.mesh.position.x = -hx+r; p.vx = Math.abs(p.vx); }
+    if (p.mesh.position.x >  hx-r) { p.mesh.position.x =  hx-r; p.vx = -Math.abs(p.vx); }
+    if (p.mesh.position.y < -hy+r) { p.mesh.position.y = -hy+r; p.vy = Math.abs(p.vy); }
+    if (p.mesh.position.y >  hy-r) { p.mesh.position.y =  hy-r; p.vy = -Math.abs(p.vy); }
+    if (p.mesh.position.z < -hz+r) { p.mesh.position.z = -hz+r; p.vz = Math.abs(p.vz); }
+    if (p.mesh.position.z >  hz-r) { p.mesh.position.z =  hz-r; p.vz = -Math.abs(p.vz); }
+  }
+
+  const { fwd, rev } = handleReactions();
+  bufIdx = (bufIdx + 1) % RATE_WINDOW; fwdBuffer[bufIdx] = fwd; revBuffer[bufIdx] = rev;
+  updateHistory(); updateStatus(); updateEquilibriumBadge();
+}
+
+function handleReactions() {
+  const pF = reactionProb(true); const pR = reactionProb(false); const r = REACT(); let fwdThisFrame = 0, revThisFrame = 0;
+  const reacted = new Set(); const toRemove = [];
+
+  if (r.backward.reactants.length === 1) {
+    for (let i = 0; i < particles.length; i++) {
+      if (reacted.has(i)) continue; const p = particles[i];
+      if (p.type === r.backward.reactants[0] && Math.random() < pR * (r.is3body ? 0.004 : 0.015)) { 
+        reacted.add(i); toRemove.push(p); startReactionAnimation([p], r.backward.products, false); revTotal++; revThisFrame++;
+      }
+    }
+  }
+
+  if (!r.is3body) {
+      for (let i = 0; i < particles.length; i++) {
+        if (reacted.has(i)) continue; const p1 = particles[i]; if (p1.type === 'Ar') continue;
+        for (let j = i+1; j < particles.length; j++) {
+          if (reacted.has(j)) continue; const p2 = particles[j]; if (p2.type === 'Ar') continue;
+          const dx = p1.mesh.position.x - p2.mesh.position.x, dy = p1.mesh.position.y - p2.mesh.position.y, dz = p1.mesh.position.z - p2.mesh.position.z;
+          const dist = Math.hypot(dx, dy, dz); if (dist > speciesRadius(p1.type) + speciesRadius(p2.type)) continue;
+          const nx = dx/(dist||0.01), ny = dy/(dist||0.01), nz = dz/(dist||0.01);
+          const relV = (p1.vx-p2.vx)*nx + (p1.vy-p2.vy)*ny + (p1.vz-p2.vz)*nz;
+          if (relV < 0) { p1.vx-=relV*nx; p1.vy-=relV*ny; p1.vz-=relV*nz; p2.vx+=relV*nx; p2.vy+=relV*ny; p2.vz+=relV*nz; }
+          
+          const typesSorted = [p1.type, p2.type].sort().join('+'), fwdSorted = [...r.forward.reactants].sort().join('+'), revSorted = [...r.backward.reactants].sort().join('+');
+          if (r.forward.reactants.length === 2 && typesSorted === fwdSorted && Math.random() < pF) {
+            reacted.add(i); reacted.add(j); toRemove.push(p1, p2); startReactionAnimation([p1, p2], r.forward.products, true); fwdTotal++; fwdThisFrame++; break;
+          } else if (r.backward.reactants.length === 2 && typesSorted === revSorted && Math.random() < pR) {
+            reacted.add(i); reacted.add(j); toRemove.push(p1, p2); startReactionAnimation([p1, p2], r.backward.products, false); revTotal++; revThisFrame++; break;
+          }
+        }
+      }
+  } else {
+      for (let i=0;i<particles.length;i++){
+        if (reacted.has(i)) continue; const p1 = particles[i]; if (p1.type !== 'A' && p1.type !== 'B') continue;
+        for (let j=i+1;j<particles.length;j++){
+          if (reacted.has(j)) continue; const p2 = particles[j]; if (p2.type !== 'A' && p2.type !== 'B') continue;
+          const d12 = p1.mesh.position.distanceTo(p2.mesh.position); if (d12 > speciesRadius(p1.type)+speciesRadius(p2.type)) continue;
+          for (let k=j+1;k<particles.length;k++){
+            if (reacted.has(k)) continue; const p3 = particles[k]; const types = [p1.type, p2.type, p3.type].sort().join(''); if (types !== 'AAB') continue;
+            const d13 = p1.mesh.position.distanceTo(p3.mesh.position), d23 = p2.mesh.position.distanceTo(p3.mesh.position);
+            if (d13 < speciesRadius(p1.type)+speciesRadius(p3.type)+1 && d23 < speciesRadius(p2.type)+speciesRadius(p3.type)+1 && Math.random() < pF * 0.8) {
+                reacted.add(i); reacted.add(j); reacted.add(k); toRemove.push(p1, p2, p3); startReactionAnimation([p1, p2, p3], r.forward.products, true); fwdTotal++; fwdThisFrame++; break;
+            }
+          }
+          if (reacted.has(i)) break;
+        }
+      }
+  }
+  if (toRemove.length) particles = particles.filter(p => !toRemove.includes(p));
+  return { fwd: fwdThisFrame, rev: revThisFrame };
+}
+
+let history = { t:[], data:{}, vF:[], vR:[], rawData:{}, rawF:[], rawR:[] }; const HIST_MAX = 200;
+let smoothedData = {}; let smoothedRateF = null; let smoothedRateR = null;
+
+function resetHistory() {
+  history = { t:[], data:{}, vF:[], vR:[], rawData:{}, rawF:[], rawR:[] }; smoothedData = {}; smoothedRateF = null; smoothedRateR = null; eqStableIndex = -1; consecutiveStable = 0;
+  REACT().allSpecies.forEach(s => { history.data[s] = []; history.rawData[s] = []; smoothedData[s] = null; });
+}
+
+function updateHistory() {
+  if (Math.floor(time*5) > history.t.length) {
+    const c = countTypes(); history.t.push(time);
+    const fAvg = fwdBuffer.reduce((a,b)=>a+b,0), rAvg = revBuffer.reduce((a,b)=>a+b,0);
+    // 強力な平滑化
+    smoothedRateF = smoothedRateF === null ? fAvg : 0.04 * fAvg + 0.96 * smoothedRateF;
+    smoothedRateR = smoothedRateR === null ? rAvg : 0.04 * rAvg + 0.96 * smoothedRateR;
+    history.rawF.push(fAvg); history.rawR.push(rAvg); history.vF.push(smoothedRateF); history.vR.push(smoothedRateR);
+    REACT().allSpecies.forEach(s => {
+      smoothedData[s] = smoothedData[s] === null ? c[s] : 0.04 * c[s] + 0.96 * smoothedData[s];
+      history.rawData[s].push(c[s]); history.data[s].push(smoothedData[s]);
+    });
+    if (history.t.length > HIST_MAX) { history.t.shift(); history.vF.shift(); history.vR.shift(); history.rawF.shift(); history.rawR.shift(); for (const k in history.data) { history.data[k].shift(); history.rawData[k].shift(); } }
+  }
+}
+
+function countTypes() { const c = {}; REACT().allSpecies.forEach(s => c[s] = 0); c['Ar'] = 0; particles.forEach(p => { if (c[p.type] !== undefined) c[p.type]++; }); return c; }
+function updateStatus() {
+  const c = countTypes(); let html = ''; REACT().allSpecies.forEach(s => { html += `<div class="status-row"><span>[${formatSubscript(s)}]</span><span>${c[s]||0}</span></div>`; });
+  if (c['Ar'] > 0) html += `<div class="status-row" style="color:#666;"><span>[Ar (不活性)]</span><span>${c['Ar']}</span></div>`;
+  document.getElementById('statusPanel').innerHTML = html;
+  document.getElementById('tempReadout').textContent = temperature; document.getElementById('timeReadout').textContent = time.toFixed(1);
+  document.getElementById('fwdCount').textContent = fwdTotal; document.getElementById('revCount').textContent = revTotal;
+}
+function formatSubscript(s) { return s.replace(/([A-Z])(\d)/g, '$1<sub>$2</sub>'); }
+
+let eqStableTime = 0; const EQ_THRESHOLD = 0.25; const EQ_STABLE_SEC = 2.0;
+let eqStableIndex = -1; let consecutiveStable = 0;
+
+function updateEquilibriumBadge() {
+  const fAvg = fwdBuffer.reduce((a,b)=>a+b,0), rAvg = revBuffer.reduce((a,b)=>a+b,0);
+  const avg = (fAvg + rAvg) / 2; const badge = document.getElementById('eqBadge'); const panel = document.getElementById('rxnPanel');
+  
+  const totalRate = (smoothedRateF || 0) + (smoothedRateR || 0);
+  let fwdPercent = 50, revPercent = 50;
+  if(totalRate > 0.1) { fwdPercent = ((smoothedRateF||0) / totalRate) * 100; revPercent = ((smoothedRateR||0) / totalRate) * 100; }
+  document.getElementById('barFwd').style.width = fwdPercent + '%'; document.getElementById('barRev').style.width = revPercent + '%';
+
+  // 緑色ゾーンの検出ロジック
+  if(history.vF.length > 0) {
+      let currentAvg = (history.vF[history.vF.length-1] + history.vR[history.vR.length-1])/2;
+      if(currentAvg > 0.1 && Math.abs(history.vF[history.vF.length-1] - history.vR[history.vR.length-1])/currentAvg < 0.15) {
+          consecutiveStable++; if(consecutiveStable > 20 && eqStableIndex === -1) eqStableIndex = history.t.length - 20;
+      } else { consecutiveStable = 0; eqStableIndex = -1; }
+  }
+
+  if (avg < 0.5) {
+    eqStableTime = 0; badge.className = 'eq-badge transient'; badge.textContent = '⏳ 反応待機中...'; panel.classList.remove('eq-glow'); return;
+  }
+  if (Math.abs(fAvg - rAvg) / avg < EQ_THRESHOLD) {
+    eqStableTime += 1/60;
+    if (eqStableTime > EQ_STABLE_SEC) {
+      badge.className = 'eq-badge equilibrium'; badge.textContent = `⚖️ 平衡状態！ (V正≈V逆)`; panel.classList.add('eq-glow');
+    } else { badge.className = 'eq-badge transient'; badge.textContent = `🔄 平衡に近づいています...`; panel.classList.remove('eq-glow'); }
+  } else {
+    eqStableTime = 0; badge.className = 'eq-badge transient'; panel.classList.remove('eq-glow');
+    badge.textContent = fAvg > rAvg ? `⏳ 正反応が優勢 (→)` : `⏳ 逆反応が優勢 (←)`;
+  }
+}
+
+// ========== グラフ描画 ==========
+const concCv = document.getElementById('concCanvas'), concCtx = concCv.getContext('2d');
+const rateCv = document.getElementById('rateCanvas'), rateCtx = rateCv.getContext('2d');
+const eCv    = document.getElementById('energyCanvas'), eCtx   = eCv.getContext('2d');
+
+function resizeCanvas(cv) {
+  const rect = cv.getBoundingClientRect(); if (rect.width < 1 || rect.height < 1) return false;
+  const dpr = window.devicePixelRatio || 1; cv.width = Math.floor(rect.width * dpr); cv.height = Math.floor(rect.height * dpr);
+  cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0); return true;
+}
+
+// ★ 教科書カラーに完全一致させる
+const SPECIES_COLORS = { 
+  'H2': '#1976d2', 'I2': '#1976d2', 'HI': '#d32f2f', // H2とI2を青、HIを赤
+  'NO2': '#cc3300', 'N2O4': '#4caf50',
+  'A': '#d4a017', 'BC': '#8e24aa', 'AB': '#ef6c00', 'C': '#388e3c', 'B': '#9c27b0', 'A2B': '#e91e63'
+};
+
+function drawConcGraph() {
+  if (!resizeCanvas(concCv)) return; const w = concCv.width/(window.devicePixelRatio||1), h = concCv.height/(window.devicePixelRatio||1);
+  concCtx.clearRect(0,0,w,h); concCtx.fillStyle = '#fffef8'; concCtx.fillRect(0,0,w,h);
+  const padL = 30, padR = 50, padT = 8, padB = 22; concCtx.strokeStyle = '#e8e8e8';
+  for (let i=1; i<5; i++) { const y = padT + i*(h-padT-padB)/5; concCtx.beginPath(); concCtx.moveTo(padL, y); concCtx.lineTo(w-padR, y); concCtx.stroke(); }
+  concCtx.strokeStyle = '#666'; concCtx.lineWidth = 1; concCtx.beginPath(); concCtx.moveTo(padL, padT); concCtx.lineTo(padL, h-padB); concCtx.lineTo(w-padR, h-padB); concCtx.stroke();
+  
+  concCtx.fillStyle = '#333'; concCtx.font = '10px sans-serif';
+  const isHI = (currentReactionId === 'R_HI'); concCtx.fillText(isHI ? '濃度(×10⁻²mol/L)' : '個数', 3, padT + 8); concCtx.fillText('時間', w - padR - 25, h - 5);
+
+  if (history.t.length < 2) return; const species = REACT().allSpecies;
+  const useSmooth = document.getElementById('smoothGraphCheck').checked; const dataSrc = useSmooth ? history.data : history.rawData;
+  let maxY = isHI ? 40 : 1; // HIの時だけY軸最大値を40(つまり2.0×10^-2)に固定
+  if(!isHI) { species.forEach(s => { if (dataSrc[s]) maxY = Math.max(maxY, ...dataSrc[s]); }); maxY = Math.max(maxY, 5); }
+  
+  const tMin = history.t[0], tMax = history.t[history.t.length-1], xs = t => padL + (t-tMin)/(tMax-tMin+0.01)*(w-padL-padR), ys = v => (h-padB) - v/maxY*(h-padT-padB);
+
+  // 緑色の平衡状態ゾーン
+  if(eqStableIndex !== -1 && eqStableIndex < history.t.length) {
+     let startX = xs(history.t[eqStableIndex]);
+     concCtx.fillStyle = 'rgba(165, 214, 167, 0.4)';
+     concCtx.fillRect(startX, padT, w - padR - startX, h - padT - padB);
+     concCtx.fillStyle = '#fff'; concCtx.strokeStyle = '#1976d2'; concCtx.lineWidth = 1;
+     concCtx.fillRect(startX + (w - padR - startX)/2 - 8, h/2 - 25, 16, 50);
+     concCtx.strokeRect(startX + (w - padR - startX)/2 - 8, h/2 - 25, 16, 50);
+     concCtx.fillStyle = '#1976d2'; concCtx.font = '10px sans-serif';
+     concCtx.fillText('平', startX + (w - padR - startX)/2 - 5, h/2 - 13);
+     concCtx.fillText('衡', startX + (w - padR - startX)/2 - 5, h/2 - 1);
+     concCtx.fillText('状', startX + (w - padR - startX)/2 - 5, h/2 + 11);
+     concCtx.fillText('態', startX + (w - padR - startX)/2 - 5, h/2 + 23);
+  }
+
+  species.forEach((s, idx) => {
+    concCtx.strokeStyle = SPECIES_COLORS[s] || '#333'; concCtx.lineWidth = 2.5; concCtx.beginPath();
+    const dat = dataSrc[s] || []; history.t.forEach((t, i) => { const x = xs(t), y = ys(dat[i] || 0); if (i === 0) concCtx.moveTo(x, y); else concCtx.lineTo(x, y); });
+    concCtx.stroke(); concCtx.fillStyle = concCtx.strokeStyle; concCtx.fillRect(w - padR + 5, padT + 4 + idx*14, 10, 3); concCtx.fillStyle = '#333'; concCtx.fillText(s, w - padR + 18, padT + 10 + idx*14);
+  });
+  
+  concCtx.fillStyle = '#666'; concCtx.font = '9px sans-serif'; concCtx.textAlign = 'right';
+  for (let i=0; i<=5; i++) { const v = maxY * i / 5; const displayV = isHI ? (v / 20).toFixed(1) : Math.round(v); concCtx.fillText(displayV, padL - 3, (h-padB) - v/maxY*(h-padT-padB) + 3); }
+  concCtx.textAlign = 'left';
+}
+
+function drawRateGraph() {
+  if (!resizeCanvas(rateCv)) return; const w = rateCv.width/(window.devicePixelRatio||1), h = rateCv.height/(window.devicePixelRatio||1);
+  rateCtx.clearRect(0,0,w,h); rateCtx.fillStyle = '#fffef8'; rateCtx.fillRect(0,0,w,h);
+  const padL = 30, padR = 55, padT = 8, padB = 22; rateCtx.strokeStyle = '#e8e8e8';
+  for (let i=1; i<5; i++) { const y = padT + i*(h-padT-padB)/5; rateCtx.beginPath(); rateCtx.moveTo(padL, y); rateCtx.lineTo(w-padR, y); rateCtx.stroke(); }
+  rateCtx.strokeStyle = '#666'; rateCtx.beginPath(); rateCtx.moveTo(padL, padT); rateCtx.lineTo(padL, h-padB); rateCtx.lineTo(w-padR, h-padB); rateCtx.stroke();
+  rateCtx.fillStyle = '#333'; rateCtx.font = '10px sans-serif'; rateCtx.fillText('速度', 3, padT + 8); rateCtx.fillText('時間', w - padR - 25, h - 5);
+
+  if (history.t.length < 2) return;
+  const useSmooth = document.getElementById('smoothGraphCheck').checked; const srcF = useSmooth ? history.vF : history.rawF, srcR = useSmooth ? history.vR : history.rawR;
+  let maxY = Math.max(1, ...srcF, ...srcR); const tMin = history.t[0], tMax = history.t[history.t.length-1];
+  const xs = t => padL + (t-tMin)/(tMax-tMin+0.01)*(w-padL-padR), ys = v => (h-padB) - v/maxY*(h-padT-padB);
+
+  // 緑色の平衡状態ゾーン
+  if(eqStableIndex !== -1 && eqStableIndex < history.t.length) {
+     let startX = xs(history.t[eqStableIndex]);
+     rateCtx.fillStyle = 'rgba(165, 214, 167, 0.4)';
+     rateCtx.fillRect(startX, padT, w - padR - startX, h - padT - padB);
+     rateCtx.strokeStyle = '#4caf50'; rateCtx.setLineDash([4, 3]); rateCtx.lineWidth = 1.5; rateCtx.beginPath(); rateCtx.moveTo(startX, padT); rateCtx.lineTo(startX, h-padB); rateCtx.stroke(); rateCtx.setLineDash([]);
+     
+     rateCtx.fillStyle = '#fff'; rateCtx.strokeStyle = '#1976d2'; rateCtx.lineWidth = 1;
+     rateCtx.fillRect(startX + (w - padR - startX)/2 - 8, padT + 10, 16, 50);
+     rateCtx.strokeRect(startX + (w - padR - startX)/2 - 8, padT + 10, 16, 50);
+     rateCtx.fillStyle = '#1976d2'; rateCtx.font = '10px sans-serif';
+     rateCtx.fillText('平', startX + (w - padR - startX)/2 - 5, padT + 22);
+     rateCtx.fillText('衡', startX + (w - padR - startX)/2 - 5, padT + 34);
+     rateCtx.fillText('状', startX + (w - padR - startX)/2 - 5, padT + 46);
+     rateCtx.fillText('態', startX + (w - padR - startX)/2 - 5, padT + 58);
+  }
+
+  // ★ 教科書通り、正反応(v1)を赤、逆反応(v2)を青に変更
+  rateCtx.fillStyle = 'rgba(211, 47, 47, 0.15)'; rateCtx.beginPath(); rateCtx.moveTo(xs(history.t[0]), h-padB); history.t.forEach((t, i) => rateCtx.lineTo(xs(t), ys(srcF[i]))); rateCtx.lineTo(xs(history.t[history.t.length-1]), h-padB); rateCtx.closePath(); rateCtx.fill();
+  rateCtx.strokeStyle = '#d32f2f'; rateCtx.lineWidth = 2.5; rateCtx.beginPath(); history.t.forEach((t, i) => { const x = xs(t), y = ys(srcF[i]); if (i === 0) rateCtx.moveTo(x, y); else rateCtx.lineTo(x, y); }); rateCtx.stroke();
+
+  rateCtx.fillStyle = 'rgba(25, 118, 210, 0.15)'; rateCtx.beginPath(); rateCtx.moveTo(xs(history.t[0]), h-padB); history.t.forEach((t, i) => rateCtx.lineTo(xs(t), ys(srcR[i]))); rateCtx.lineTo(xs(history.t[history.t.length-1]), h-padB); rateCtx.closePath(); rateCtx.fill();
+  rateCtx.strokeStyle = '#1976d2'; rateCtx.lineWidth = 2.5; rateCtx.beginPath(); history.t.forEach((t, i) => { const x = xs(t), y = ys(srcR[i]); if (i === 0) rateCtx.moveTo(x, y); else rateCtx.lineTo(x, y); }); rateCtx.stroke();
+
+  rateCtx.fillStyle = '#d32f2f'; rateCtx.fillRect(w - padR + 5, padT + 4, 12, 4); rateCtx.fillStyle = '#d32f2f'; rateCtx.font = 'bold 10px sans-serif'; rateCtx.fillText('v1 (正)', w - padR + 20, padT + 11);
+  rateCtx.fillStyle = '#1976d2'; rateCtx.fillRect(w - padR + 5, padT + 20, 12, 4); rateCtx.fillStyle = '#1976d2'; rateCtx.fillText('v2 (逆)', w - padR + 20, padT + 27);
+}
+
+function drawEnergyDiagram() {
+  if (!resizeCanvas(eCv)) return; const w = eCv.width/(window.devicePixelRatio||1), h = eCv.height/(window.devicePixelRatio||1);
+  eCtx.clearRect(0,0,w,h); eCtx.fillStyle = '#fffef8'; eCtx.fillRect(0,0,w,h);
+  const padL = 30, padR = 12, padT = 10, padB = 22; eCtx.strokeStyle = '#666'; eCtx.lineWidth = 1; eCtx.beginPath(); eCtx.moveTo(padL, padT); eCtx.lineTo(padL, h-padB); eCtx.lineTo(w-padR, h-padB); eCtx.stroke();
+  eCtx.fillStyle = '#333'; eCtx.font = '10px sans-serif'; eCtx.fillText('E', 8, padT + 8); eCtx.fillText('反応座標', w - padR - 50, h - 5);
+
+  const r = REACT(); const Ea_fwd = r.Ea_fwd * (catalystOn ? 0.5 : 1), dH = r.Ea_fwd - r.Ea_rev, maxE = Math.max(r.Ea_fwd, r.Ea_rev) + 20, scaleY = (h - padT - padB - 20) / maxE;
+  let yReac, yProd, yPeak;
+  if (dH <= 0) { yReac = (h-padB) - 20*scaleY - 10; yProd = (h-padB) - Math.max(0, 20+dH)*scaleY - 10; yPeak = (h-padB) - (20+Ea_fwd)*scaleY - 10; }
+  else { yReac = (h-padB) - 10*scaleY - 10; yProd = (h-padB) - (10+dH)*scaleY - 10; yPeak = (h-padB) - (10+Ea_fwd)*scaleY - 10; }
+
+  function drawCurve(peakY, color, dashed) {
+    eCtx.strokeStyle = color; eCtx.lineWidth = 2; eCtx.setLineDash(dashed ? [5,3] : []); eCtx.beginPath();
+    for (let i=0; i<=100; i++) {
+      const t = i/100, x = padL+5 + (w-padR-5 - (padL+5)) * t;
+      let y = t < 0.5 ? yReac + (peakY - yReac)*Math.sin((t/0.5)*Math.PI/2) : peakY + (yProd - peakY)*(1 - Math.cos(((t-0.5)/0.5)*Math.PI/2));
+      if (i===0) eCtx.moveTo(x, y); else eCtx.lineTo(x, y);
+    } eCtx.stroke(); eCtx.setLineDash([]);
+  }
+
+  eCtx.strokeStyle = '#bbb'; eCtx.setLineDash([2,2]); eCtx.lineWidth = 1; eCtx.beginPath(); eCtx.moveTo(padL, yReac); eCtx.lineTo(w-padR, yReac); eCtx.moveTo(padL, yProd); eCtx.lineTo(w-padR, yProd); eCtx.stroke(); eCtx.setLineDash([]);
+  const yPeakNoCat = (h-padB) - ((dH<=0 ? 20 : 10) + r.Ea_fwd) * scaleY - 10; drawCurve(yPeakNoCat, '#1976d2', false);
+  if (catalystOn) { drawCurve(yPeak, '#d32f2f', true); eCtx.fillStyle = '#d32f2f'; eCtx.font = '9px sans-serif'; eCtx.fillText('触媒あり', w - padR - 55, padT + 22); }
+  eCtx.fillStyle = '#1976d2'; eCtx.font = '9px sans-serif'; eCtx.fillText('触媒なし', w - padR - 55, padT + 10);
+  eCtx.fillStyle = '#444'; eCtx.font = '10px sans-serif'; eCtx.fillText('反応物', padL + 8, yReac - 4); eCtx.fillText('生成物', w - padR - 40, yProd - 4); eCtx.fillText('Ea', padL + (w-padR-padL)*0.35, yPeakNoCat - 6);
+  eCtx.fillText(dH === 0 ? 'ΔH = 0' : (dH < 0 ? 'ΔH < 0 (発熱)' : 'ΔH > 0 (吸熱)'), padL + 8, padT + 12);
+}
+
+// ========== UI ==========
+function renderReactionSelect() {
+  const panel = document.getElementById('reactionSelect'); panel.innerHTML = '';
+  Object.keys(REACTIONS).forEach(id => {
+    const r = REACTIONS[id]; const div = document.createElement('label'); div.className = 'reaction-radio' + (id === currentReactionId ? ' checked' : '');
+    div.innerHTML = `<input type="radio" name="reaction" value="${id}" ${id===currentReactionId?'checked':''}><span><span style="display:flex;align-items:center;gap:3px;font-weight:bold;color:#1a4a70;">${r.label}</span><div style="font-size:9px;color:#888;margin-top:2px;">${r.description}</div></span>`;
+    div.querySelector('input').addEventListener('change', () => { if (div.querySelector('input').checked) selectReaction(id); }); panel.appendChild(div);
+  });
+}
+
+function selectReaction(id) {
+  currentReactionId = id; running = false; document.getElementById('startBtn').textContent = '▶ スタート';
+  clearAll(); resetHistory(); time = 0; fwdTotal = 0; revTotal = 0; fwdBuffer.fill(0); revBuffer.fill(0); eqStableTime = 0;
+  renderAmountPanel(); renderQuickAddPanel(); renderReactionSelect(); document.getElementById('reactionLabel').textContent = REACT().label;
+  
+  const init = REACT().defaultInit; let tracerSpawned = false; const target = REACT().tracerTarget;
+  for (const sp of Object.keys(init)) {
+    for (let i = 0; i < init[sp]; i++) {
+        let makeTracer = false; if (!tracerSpawned && sp.includes(target)) { makeTracer = true; tracerSpawned = true; }
+        spawnParticle(sp, null, null, null, makeTracer ? [true, false, false] : []);
+    }
+  }
+  updateStatus(); drawEnergyDiagram();
+}
+
+function renderAmountPanel() {
+  const panel = document.getElementById('amountPanel'); panel.innerHTML = '';
+  REACT().allSpecies.forEach(sp => {
+    const def = REACT().species[sp]; let iconHTML = '';
+    if (def.atoms.length === 1) { iconHTML = `<span class="mol-icon" style="background:#${(ATOM_COLORS[def.atoms[0]]||ATOM_COLORS['A']).color.toString(16).padStart(6,'0')};width:14px;height:14px;"></span>`; }
+    else { iconHTML = '<span class="mol-double">' + def.atoms.map(a => `<span class="mol-icon" style="background:#${(ATOM_COLORS[a]||ATOM_COLORS['A']).color.toString(16).padStart(6,'0')};width:12px;height:12px;"></span>`).join('') + '</span>'; }
+    const row = document.createElement('div'); row.className = 'amount-row';
+    row.innerHTML = `<span class="lbl">${iconHTML} ${formatSubscript(sp)}</span><div class="counter"><button onclick="adjustInit('${sp}',-1)">−</button><input type="number" id="init_${sp}" value="${REACT().defaultInit[sp]||0}" min="0" max="40" onchange="onInitChange()"><button onclick="adjustInit('${sp}',1)">＋</button></div>`;
+    panel.appendChild(row);
+  });
+}
+
+function renderQuickAddPanel() {
+  const panel = document.getElementById('quickAddPanel'); panel.innerHTML = '';
+  REACT().allSpecies.forEach(sp => {
+    const btn = document.createElement('button'); btn.className = 'btn'; btn.innerHTML = `➕ ${formatSubscript(sp)} 追加`; btn.onclick = () => addParticles(sp, 5); panel.appendChild(btn);
+  });
+}
+
+function adjustInit(sp, delta) { const el = document.getElementById('init_' + sp); el.value = Math.max(0, Math.min(40, parseInt(el.value) + delta)); onInitChange(); }
+
+function onInitChange() {
+  if (!running) {
+    clearAll(); resetHistory(); time = 0; fwdTotal = 0; revTotal = 0; fwdBuffer.fill(0); revBuffer.fill(0);
+    let tracerSpawned = false; const target = REACT().tracerTarget;
+    REACT().allSpecies.forEach(sp => {
+      for (let i = 0; i < (parseInt(document.getElementById('init_' + sp).value) || 0); i++) {
+         let makeTracer = false; if (!tracerSpawned && sp.includes(target)) { makeTracer = true; tracerSpawned = true; }
+         spawnParticle(sp, null, null, null, makeTracer ? [true, false, false] : []);
+      }
+    }); updateStatus();
+  }
+}
+
+function addParticles(type, n) { for (let i = 0; i < n; i++) spawnParticle(type); }
+
+function changeVolume(factor) {
+  boxSize.x = Math.max(20, Math.min(70, boxSize.x * factor)); boxSize.y = Math.max(15, Math.min(50, boxSize.y * factor)); boxSize.z = Math.max(15, Math.min(50, boxSize.z * factor));
+  buildBox(); const hx = boxSize.x/2, hy = boxSize.y/2, hz = boxSize.z/2;
+  for (const p of particles) { p.mesh.position.x = Math.max(-hx+2, Math.min(hx-2, p.mesh.position.x)); p.mesh.position.y = Math.max(-hy+2, Math.min(hy-2, p.mesh.position.y)); p.mesh.position.z = Math.max(-hz+2, Math.min(hz-2, p.mesh.position.z)); }
+}
+
+function addArConstantPressure() { addParticles('Ar', 15); changeVolume(1.4); }
+function toggleCatalyst() { catalystOn = document.getElementById('catalystCheck').checked; drawEnergyDiagram(); }
+function toggleRun() { running = !running; document.getElementById('startBtn').textContent = running ? '⏸ 一時停止' : '▶ スタート'; }
+
+function resetAll() {
+  clearAll(); running = false; document.getElementById('startBtn').textContent = '▶ スタート'; time = 0; fwdTotal = 0; revTotal = 0; fwdBuffer.fill(0); revBuffer.fill(0); eqStableTime = 0;
+  boxSize = { x: 40, y: 25, z: 25 }; buildBox(); document.getElementById('catalystCheck').checked = false; catalystOn = false; document.getElementById('tempSlider').value = 400; temperature = 400; selectReaction('R_HI');
+}
+
+document.getElementById('tempSlider').addEventListener('input', e => { temperature = parseInt(e.target.value); drawEnergyDiagram(); });
+
+let lastTs = 0;
+function animate(ts) { const dt = Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts; step(dt); updateCamera(); renderer.render(scene, camera); drawConcGraph(); drawRateGraph(); requestAnimationFrame(animate); }
+
+window.addEventListener('load', () => { setupCamera(); renderReactionSelect(); renderAmountPanel(); renderQuickAddPanel(); selectReaction('R_HI'); drawEnergyDiagram(); requestAnimationFrame(animate); });
+window.addEventListener('resize', () => { setupCamera(); drawEnergyDiagram(); });
+</script>
+
+</body>
+</html>
